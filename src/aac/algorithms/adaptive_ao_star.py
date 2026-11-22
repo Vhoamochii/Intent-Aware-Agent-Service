@@ -1,11 +1,12 @@
 """A3: Adaptive service-chain composition via AO* on belief states (ROADMAP §5, A3).
 
 AND-OR graph:
-    OR-node  = controller state (b, v, rho): choose an action or STOP.
-    AND-node = action (a, m): children are outcomes o weighted by P(o | b, m).
-AO* (LAO* if cycles appear) with an admissible heuristic; budget-infeasible
-branches are pruned using A2. Belief states are memoized via Belief.key().
-Output is a ContingentPlan (decision tree), see the example in ROADMAP §4.
+    OR-node  = context x_t = (b_t, H_t, R_t): choose a call or STOP.
+    AND-node = call (i, c, p): children are outcomes o weighted by P(o | b_t, a_t).
+Minimizes E[C_net]. AO* (LAO* if cycles appear) with an admissible heuristic;
+branches that would break B or D are pruned using A2. Contexts are memoized
+via Belief.key() plus rounded AoI. Output is a ContingentPlan (decision tree),
+see the example in ROADMAP §4.2.
 
 Run to convergence with h admissible and no belief discretization this is the
 exact reference B3 for optimality-gap measurements.
@@ -25,7 +26,7 @@ class PlanNode:
 
     action: Action | None  # None = STOP
     children: dict[Observation, PlanNode] = field(default_factory=dict)
-    expected_cost: float = 0.0
+    expected_c_net: float = 0.0
 
 
 class ContingentPlan(Policy):
@@ -43,7 +44,7 @@ class ContingentPlan(Policy):
 
 
 def admissible_heuristic(instance: ProblemInstance, state: ControllerState) -> float:
-    """Lower bound on remaining expected cost from `state` (0 is valid)."""
+    """Lower bound on remaining expected C_net from `state` (0 is valid)."""
     raise NotImplementedError  # TODO(M3)
 
 

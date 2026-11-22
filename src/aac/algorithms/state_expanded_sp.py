@@ -1,11 +1,13 @@
 """A1: State-expanded shortest path (ROADMAP §5, A1).
 
 Deterministic relaxation: ignore observation outcomes and only aim to cover
-Required(b0). State-graph node = (v, S) with S ⊆ C the covered capabilities.
-Edge = invoke (a, m): S -> S ∪ {c_m}, weight w·kappa_m + d(v, v_a).
+Required(x_0). State-graph node = (v, S) with S ⊆ K the covered capabilities.
+Edge = call (i, c, p): S -> S ∪ {c}, weight = C_net of the call.
 Dijkstra / A* from (v0, ∅) to any (·, S ⊇ Required).
 
-Size ~ O(|V| * 2^|C|): practical for small |C|. Equivalent to SFC when the
+With a central router (current assumption, ROADMAP §9) v stays at the
+controller node, so the search is effectively over S.
+Size ~ O(|V| * 2^|K|): practical for small |K|. Equivalent to SFC when the
 capability order is fixed, which makes it the bridge to SFC.
 """
 

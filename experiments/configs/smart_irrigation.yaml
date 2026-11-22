@@ -1,69 +1,72 @@
-# S1 smart irrigation (ROADMAP §4). Draft values: calibrate in M1.
+# S1 placeholder: smart irrigation (ROADMAP §4.2), used until the main scenario
+# is chosen (§4.1). Draft values: calibrate in M1.
 
-task:
+task:                         # T = (g, C, B, D), ROADMAP §3.1
+  goal: "irrigate only when needed"
   rain_levels: [heavy, light, none]
   soil_states: [dry, wet]
   prior: uniform              # or explicit {"heavy,dry": 0.1, ...}
   decisions: [irrigate, skip]
-  rule: "irrigate iff soil == dry and rain != heavy"
-  delta: 0.05                 # stop when decision confidence >= 1 - delta
-
-budget:                       # B, hard per-branch constraint
-  energy: 10.0
-  latency: 500.0              # ms
-  compute: 5.0
-
-cost_weights:                 # w for scalarizing kappa
-  energy: 1.0
-  latency: 0.01
-  compute: 0.5
+  rule: "irrigate iff soil == dry and rain != heavy"   # y*(theta)
+  unsafe: "irrigate when rain == heavy"               # UnsafeAction (waterlogging)
+  rho: 0.95                   # TSR threshold: stop when decision confidence >= rho
+  epsilon: 0.05               # max P(UnsafeAction)
+  deadline_ms: 500            # D (was the latency component of the old budget)
+  budget:                     # B, hard per-branch bound on ResourceUsage
+    energy: 10.0
+    compute: 5.0
 
 network:
-  controller_node: edge-0
-  links:                      # [u, v, latency_ms, bandwidth_mbps]
-    - [edge-0, edge-1, 5, 100]
-    - [edge-0, edge-2, 5, 100]
-    - [edge-1, field-1, 20, 1]
-    - [edge-1, field-2, 25, 1]
-    - [edge-2, field-3, 30, 1]
-    - [edge-0, cloud, 80, 50]
+  controller_node: edge-0     # central router: every request starts here (ROADMAP §9)
+  links:                      # [u, v, latency_ms, bandwidth_mbps, loss_prob]
+    - [edge-0, edge-1, 5, 100, 0.0]
+    - [edge-0, edge-2, 5, 100, 0.0]
+    - [edge-1, field-1, 20, 1, 0.05]      # low-power wireless to the field: lossy
+    - [edge-1, field-2, 25, 1, 0.05]
+    - [edge-2, field-3, 30, 1, 0.05]
+    - [edge-0, gateway, 2, 1000, 0.0]     # Internet path to the cloud as 3 links,
+    - [gateway, isp, 18, 100, 0.0]        # same 80 ms total as the old single link
+    - [isp, cloud, 60, 50, 0.01]
 
+# Per mode: message sizes (bytes) for C_net, processing latency, usage at the agent.
+# rain_1 has two modes for one capability: under M-auto the agent picks; for
+# M-ctrl give each mode its own capability name (ROADMAP §3.5).
 agents:
   - id: rain_1
     node: edge-1
     behaviors:
-      - {name: quick,   capability: sense.rain, cost: {energy: 0.5, latency: 10, compute: 0.1}, accuracy: 0.80}
-      - {name: precise, capability: sense.rain, cost: {energy: 1.5, latency: 40, compute: 0.3}, accuracy: 0.95}
+      - {name: quick,   capability: sense.rain, request_bytes: 32, response_bytes: 16, latency_ms: 10, usage: {energy: 0.5, compute: 0.1}, accuracy: 0.80}
+      - {name: precise, capability: sense.rain, request_bytes: 32, response_bytes: 16, latency_ms: 40, usage: {energy: 1.5, compute: 0.3}, accuracy: 0.95}
   - id: soil_1
     node: field-1
     battery: 3.0
     behaviors:
-      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.90}
+      - {name: read, capability: sense.soil_moisture, request_bytes: 32, response_bytes: 16, latency_ms: 15, usage: {energy: 0.8, compute: 0.1}, accuracy: 0.90}
   - id: soil_2
     node: field-2
     battery: 8.0
     behaviors:
-      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.85}
+      - {name: read, capability: sense.soil_moisture, request_bytes: 32, response_bytes: 16, latency_ms: 15, usage: {energy: 0.8, compute: 0.1}, accuracy: 0.85}
   - id: soil_3
     node: field-3
     battery: 8.0
     behaviors:
-      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.85}
+      - {name: read, capability: sense.soil_moisture, request_bytes: 32, response_bytes: 16, latency_ms: 15, usage: {energy: 0.8, compute: 0.1}, accuracy: 0.85}
   - id: weather_api
     node: cloud
     behaviors:
-      - {name: forecast, capability: forecast.weather, cost: {energy: 0.1, latency: 200, compute: 0.0}, accuracy: 0.75}
+      - {name: forecast, capability: forecast.weather, request_bytes: 256, response_bytes: 2048, latency_ms: 200, usage: {energy: 0.1, compute: 0.0}, accuracy: 0.75}
   - id: camera_1
     node: edge-2
-    behaviors:
-      - {name: classify, capability: vision.ground_wetness, cost: {energy: 2.0, latency: 60, compute: 2.0}, accuracy: 0.85}
+    behaviors:                # classifies on the device: small response, high compute
+      - {name: classify, capability: vision.ground_wetness, request_bytes: 32, response_bytes: 64, latency_ms: 60, usage: {energy: 2.0, compute: 2.0}, accuracy: 0.85}
 
-resources:                    # dynamic availability r_t(a); model choice open (ROADMAP §9)
+resources:                    # dynamics of R_t; model choice open (ROADMAP §9)
   process: markov_battery
   drain_noise: 0.1
-  offline_prob: 0.0
+  offline_prob: 0.0           # link loss starts from network.links[*].loss_prob
 
 experiment:
   episodes: 200
   seed: 0
-  composers: [B0-static-sfc, B1-greedy-coverage]   # extend as A1-A4 land
+  composers: [B0-static-sfc, B1-greedy-coverage]   # add R0 (M1), R1 (M2), A1-A4 as they land

@@ -2,7 +2,7 @@
 
 > Đây là file định hướng và là nguồn tham chiếu chính cho skeleton trong `src/aac/`. File gồm: bài toán, mô hình, hướng thuật toán, thực nghiệm, lộ trình và các câu hỏi còn mở. Khi có quyết định mới thì cập nhật file này trước, sau đó mới sửa code.
 >
-> Trạng thái: **M0 (skeleton)**. Tạo ngày 2026-11-22. Cập nhật cùng ngày theo góp ý của GVHD (mục 0), theo mục tiêu nghiên cứu và metric mới (mục 1), và theo mô hình hình thức mới (mục 3). Code trong `src/aac/` vẫn viết theo mô hình cũ, xem §3.7.
+> Trạng thái: **M0 (skeleton)**. Tạo ngày 2026-11-22. Cập nhật cùng ngày theo góp ý của GVHD (mục 0), theo mục tiêu nghiên cứu và metric mới (mục 1), và theo mô hình hình thức mới (mục 3). Interface trong `src/aac/` và config S1 đã đổi theo mô hình mới nhưng chưa có logic, xem §3.7.
 >
 > Bản giải thích đơn giản cho người chưa biết về đề tài: [explanation.md](explanation.md).
 
@@ -96,9 +96,9 @@ Vì vậy lời giải là một **policy / contingent plan** (một cây quyế
 Tên trong ngoặc là vị trí tương ứng trong code. Một số ký hiệu cũ đã đổi tên để không trùng với ký hiệu mới. Bảng đối chiếu ở §3.7.
 
 ### 3.1 Thành phần
-- **Mạng** `G = (V, E)`. Mỗi link có latency, bandwidth và độ tin cậy (xác suất mất gói), có thể thay đổi theo thời gian. Path `p` là một dãy link, và `|p|` là số link của nó. (`model/network.py: Network`)
+- **Mạng** `G = (V, E)`. Mỗi link có latency, bandwidth và độ tin cậy (xác suất mất gói), có thể thay đổi theo thời gian. Path `p` là một dãy link, và `|p|` là số link của nó. Giả định hiện tại: router đặt ở controller node, nên mọi request đi từ đó (§9). (`model/network.py: Network.shortest_path, Network.path_latency`)
 - **Capability**: một tập hữu hạn `𝒦`, phần tử là `c`. Ví dụ: `sense.rain`, `reason.situation`. (`model/capability.py: Capability`)
-- **Task** `T = (g, 𝒞, B, D)`. (`model/capability.py: TaskSpec`)
+- **Task** `T = (g, 𝒞, B, D)`. (`model/capability.py: TaskSpec`, các field `goal`, `budget`, `deadline`, `rho`, `epsilon`, `is_unsafe`)
   - `g`: goal cần đạt (intent). Trong mô hình, goal được cụ thể hoá thành:
     - tập trạng thái ẩn `Θ` của môi trường, với prior `P0`;
     - tập hành động cuối `Y`;
@@ -113,19 +113,19 @@ Tên trong ngoặc là vị trí tương ứng trong code. Một số ký hiệu
   - mức tiêu tốn tài nguyên (năng lượng, compute) và thời gian xử lý;
   - observation model `O_{i,c,σ}(o | θ) = P(o | θ)`.
 
-  (`model/agent.py: Agent, Behavior`)
+  (`model/agent.py: Agent`. Mode là `Behavior`, với các field `request_bytes`, `response_bytes`, `latency`, `usage`, `observation_model`)
 - **LLM** cũng là một agent, có capability `reason.situation`. LLM được gọi qua mạng nên cũng tốn `C_net` (§5).
-- **Tài nguyên.** `R_t` là trạng thái tài nguyên mạng tại thời điểm t: pin và tải của từng agent, băng thông và độ tin cậy của từng link. Agent hoặc link không đủ tài nguyên thì không dùng được ở thời điểm đó. (`model/resources.py: ResourceVector, ResourceProcess`)
+- **Tài nguyên.** `R_t` là trạng thái tài nguyên mạng tại thời điểm t: pin và tải của từng agent, băng thông và độ tin cậy của từng link. Agent hoặc link không đủ tài nguyên thì không dùng được ở thời điểm đó. (`model/resources.py`: `R_t` là `ResourceSnapshot`, do `ResourceProcess.snapshot(t)` trả về. `ResourceVector` gồm năng lượng và compute)
 
 ### 3.2 Context, routing decision, transition
-- **Context** `x_t = (b_t, H_t, R_t)`, trong đó: (`algorithms/base.py: ControllerState`)
+- **Context** `x_t = (b_t, H_t, R_t)`, trong đó: (`algorithms/base.py: ControllerState`, các field `belief`, `history`, `resources`. Thêm `consumed` và `t` để kiểm tra `B` và `D`)
   - `b_t ∈ Δ(Θ)`: belief về trạng thái môi trường;
   - `H_t`: lịch sử quan sát và các capability đã thực thi, kèm thời điểm của từng quan sát;
   - `R_t`: trạng thái tài nguyên mạng hiện tại.
-- **Độ mới của dữ liệu.** Cảm biến có thể trả về thông tin không chính xác hoặc đã cũ. Độ mới được đo bằng Age of Information: `AoI_i(t) = t − u_i`, với `u_i` là thời điểm tạo mẫu dữ liệu gần nhất của nguồn `i` mà router đã nhận.
+- **Độ mới của dữ liệu.** Cảm biến có thể trả về thông tin không chính xác hoặc đã cũ. Độ mới được đo bằng Age of Information: `AoI_i(t) = t − u_i`, với `u_i` là thời điểm tạo mẫu dữ liệu gần nhất của nguồn `i` mà router đã nhận. (`ControllerState.sample_times`, `ControllerState.aoi`)
   - **Mô hình đề xuất** (chờ chốt ở §9): trạng thái môi trường có thể đổi theo thời gian, nên quan sát càng cũ thì càng ít giá trị. Khi `AoI` lớn, observation model của quan sát đó tiến dần về phân bố đều, tức là không còn mang thông tin.
   - **Hệ quả.** Dùng lại quan sát còn mới thì không tốn message. Hỏi lại thì tốn `C_net` nhưng có dữ liệu mới. Router phải cân nhắc trade-off này (RQ2).
-- **Routing decision.** Tại mỗi bước, router chọn `a_t = (i, c, p)`. Trong đó `i` là agent được chọn, `c` là capability cần gọi, và `p` là network path để truy cập agent. Router cũng có thể chọn `STOP(y)`, tức là dừng và thực hiện hành động cuối `y`. (`Action`, hoặc `None` khi dừng)
+- **Routing decision.** Tại mỗi bước, router chọn `a_t = (i, c, p)`. Trong đó `i` là agent được chọn, `c` là capability cần gọi, và `p` là network path để truy cập agent. Router cũng có thể chọn `STOP(y)`, tức là dừng và thực hiện hành động cuối `y`. (`Action(agent_id, capability, path)`, với `path = None` nghĩa là path ít hop nhất. Policy trả về `None` thay cho action nghĩa là dừng)
 - **Transition.** Agent trả về observation `o_{t+1}`, rồi context được cập nhật thành `x_{t+1} = F(x_t, a_t, o_{t+1})`. Cụ thể:
   - belief: `b_{t+1}(θ) ∝ b_t(θ) · O(o_{t+1} | θ)`. Xác suất ra mỗi outcome là `P(o | b_t, a_t) = Σ_θ b_t(θ) O(o | θ)`. (`Belief.update`, `Belief.predictive`)
   - lịch sử: thêm `(a_t, o_{t+1}, t+1)` vào `H_t`;
@@ -134,7 +134,7 @@ Tên trong ngoặc là vị trí tương ứng trong code. Một số ký hiệu
   Sau đó router có thể thay đổi tập capability cần thực thi (§3.4).
 - **Dừng** khi đủ chắc và đủ an toàn:
   - độ tin cậy ở mức quyết định: `conf(b) = max_y Σ_{θ: y*(θ)=y} b(θ) ≥ ρ` (`Belief.decision_confidence`, `should_stop`);
-  - và xác suất hành động `y` được chọn là không an toàn: `Σ_{θ: y không an toàn khi θ} b(θ) ≤ ε`.
+  - và xác suất hành động `y` được chọn là không an toàn: `Σ_{θ: y không an toàn khi θ} b(θ) ≤ ε` (`Belief.unsafe_probability`).
 
 ### 3.3 Mục tiêu và mô hình chi phí
 ```
@@ -155,6 +155,7 @@ C_net(T) = Σ_{m ∈ M_T} size(m) · |p_m|
 **TSR là metric chất lượng chính. `C_net` là đại lượng tối ưu dưới ràng buộc TSR.**
 
 Ghi chú:
+- Trong code, mỗi lần gọi trả về một `StepCost` (`c_net`, `latency`, `usage`, `retries`), và `EpisodeResult` cộng dồn các giá trị này cho cả episode.
 - Khi đo TSR trong thực nghiệm, episode trễ hạn `D` hoặc vượt budget `B` được tính là thất bại (đề xuất, chờ chốt ở §9).
 - `ResourceUsage ≤ B` và `TaskLatency ≤ D` là ràng buộc cứng trên mọi nhánh của policy. Các biến thể (§9): chance constraint, hoặc dạng Lagrangian `E[C_net] + λ·P(fail)`.
 - Link mất gói thì phải retry, và retry cộng thêm vào `C_net`. Vì vậy path ít hop nhất chưa chắc là path có `C_net` kỳ vọng nhỏ nhất.
@@ -177,23 +178,36 @@ Ghi chú:
 - Khi môi trường không đổi trong một episode, AoI không ảnh hưởng gì và mô hình quay về trường hợp không xét freshness. Đây là ablation tự nhiên cho RQ2.
 
 ### 3.7 Đối chiếu ký hiệu: mới, cũ và code
-Code trong `src/aac/` viết theo mô hình cũ. Bảng này ghi ký hiệu nào đã đổi và phần code nào cần sửa. Việc sửa code làm theo milestone (§7), bắt đầu từ M1.
+Interface trong `src/aac/` đã đổi theo mô hình mới, cùng với config S1 (§4.2). Thân hàm vẫn là `NotImplementedError`; logic làm từ M1. Bảng này ghi ký hiệu nào đã đổi và tên tương ứng trong code.
 
-| Khái niệm | Ký hiệu mới | Ký hiệu cũ | Code hiện tại | Cần sửa trong code |
-|---|---|---|---|---|
-| Task | `T = (g, 𝒞, B, D)` | `τ = (H, P0, D, π*, δ)` | `TaskSpec` | Thêm deadline, `ρ`, `ε` và các hành động không an toàn |
-| Trạng thái ẩn của môi trường | `Θ`, `θ` | `H`, `h` | `TaskSpec.hypotheses`, `Hypothesis` | Không, chỉ đổi ký hiệu trong tài liệu |
-| Hành động cuối | `Y`, `y*(θ)` | `D`, `π*(h)` | `decisions`, `correct_decision` | Không |
-| Ngưỡng thành công | `ρ` | `1−δ` | `TaskSpec.delta` | Đổi thành `rho`, hoặc giữ `delta = 1 − ρ` |
-| Tài nguyên đã dùng | `ResourceUsage` | `ρ` | `ControllerState.consumed` | Không |
-| Capability | `𝒦`, `c` | `C`, `c` | `Capability` | Không |
-| Agent | `i ∈ 𝒜`, node `v_i` | `a ∈ A`, node `v_a` | `Agent` | Không |
-| Mode của agent | `σ` | behavior `m` | `Behavior` | Thêm kích thước request/response |
-| Context | `x_t = (b_t, H_t, R_t)` | `s = (v, b, ρ, t)` | `ControllerState` | Thêm AoI của từng nguồn và trạng thái `R_t` |
-| Routing decision | `a_t = (i, c, p)` | `(a, m)` | `Action(agent_id, behavior)` | Đổi thành `(agent_id, capability, path)` |
-| Chi phí | `C_net = Σ size(m)·\|p_m\|` | `w·κ + d(v, v_a)` | `ResourceVector.scalarize`, `Network.distance` | Đếm message, byte và số hop |
-| Hệ số dominance xấp xỉ (A2) | `η` | `ε` | `BudgetedLabelSettingComposer(eps)` | Không bắt buộc |
-| Metric | TSR, `C_net` | success rate, `E[cost]` | `eval/metrics.py`, `EpisodeResult` | Thêm `C_net`, số retry, cờ unsafe |
+| Khái niệm | Ký hiệu mới | Ký hiệu cũ | Trong code |
+|---|---|---|---|
+| Task | `T = (g, 𝒞, B, D)` | `τ = (H, P0, D, π*, δ)` | `TaskSpec(name, goal, hypotheses, prior, decisions, correct_decision, budget, deadline, rho, epsilon, is_unsafe, relevant_capabilities)` |
+| Trạng thái ẩn của môi trường | `Θ`, `θ` | `H`, `h` | Giữ tên `TaskSpec.hypotheses`, `Hypothesis` |
+| Hành động cuối | `Y`, `y*(θ)` | `D`, `π*(h)` | Giữ tên `decisions`, `correct_decision` |
+| Ngưỡng thành công | `ρ` | `1−δ` | `TaskSpec.rho` |
+| Ngưỡng an toàn | `ε` | (chưa có) | `TaskSpec.epsilon`, `TaskSpec.is_unsafe`, `Belief.unsafe_probability` |
+| Budget, deadline | `B`, `D` | `B` (latency nằm trong `B`) | `TaskSpec.budget`, `TaskSpec.deadline` (trước đây ở `ProblemInstance.budget`) |
+| Tài nguyên đã dùng | `ResourceUsage` | `ρ` | `ControllerState.consumed`, `EpisodeResult.consumed` |
+| Capability | `𝒦`, `c` | `C`, `c` | `Capability` |
+| Agent | `i ∈ 𝒜`, node `v_i` | `a ∈ A`, node `v_a` | `Agent` |
+| Mode của agent | `σ` | behavior `m` | `Behavior(name, capability, request_bytes, response_bytes, latency, usage, observation_model)` |
+| Context | `x_t = (b_t, H_t, R_t)` | `s = (v, b, ρ, t)` | `ControllerState(belief, history, resources, sample_times, consumed, t)` và `aoi()` |
+| Tài nguyên mạng | `R_t` | `r_t(a)` | `ResourceSnapshot(agents, link_loss)`, do `ResourceProcess.snapshot(t)` trả về |
+| Routing decision | `a_t = (i, c, p)` | `(a, m)` | `Action(agent_id, capability, path)` |
+| Path | `p`, `\|p\|` | `d(u, v)` | `Network.shortest_path`, `Network.path_latency`. Số link là `len(path) − 1` |
+| Chi phí một lần gọi | `size(m)·\|p_m\|` | `w·κ + d(v, v_a)` | `StepCost(c_net, latency, usage, retries)` |
+| Hệ số dominance xấp xỉ (A2) | `η` | `ε` | Giữ tên tham số `eps` |
+| Metric | TSR, `C_net` | success rate, `E[cost]` | `EpisodeResult(correct, unsafe, c_net, latency, consumed, budget_violated, deadline_violated, retries, ...)` |
+
+**Quyết định khi sửa code (nhóm xem lại):**
+- **Bỏ `ControllerState.location`** (node của agent vừa gọi). Với router tập trung ở controller node (giả định hiện tại, §9), mọi request đều đi từ đó, nên không cần theo dõi vị trí. Nếu chuyển sang chuỗi agent-tới-agent hoặc controller phân tán thì phải thêm lại.
+- **`ResourceVector` chỉ còn năng lượng và compute.** Latency không còn là tài nguyên: nó được cộng vào `t` và so với deadline `D`.
+- **Bỏ `cost_weights`** (trọng số để scalarize chi phí), vì mục tiêu giờ chỉ còn `C_net`.
+- **Không chốt câu hỏi mở nào trong §9:**
+  - `Action.path = None` dùng path ít hop nhất, nhưng vẫn cho phép truyền path tường minh;
+  - cả M-auto lẫn M-ctrl đều biểu diễn được (§3.5);
+  - `EpisodeResult` lưu riêng `correct`, `budget_violated` và `deadline_violated`, nên vẫn chọn được định nghĩa TSR sau.
 
 ---
 
@@ -252,7 +266,21 @@ C2 là phương án an toàn nếu muốn làm hardware sớm. Trước khi ch�
 | `weather_api` | cloud | `forecast` | `forecast.weather` | response vừa, đi qua Internet. Dữ liệu cập nhật theo chu kỳ nên có AoI | dự báo mức mưa |
 | `camera_1` | edge-2 | `classify` | `vision.ground_wetness` | xử lý tại chỗ thì response nhỏ nhưng tốn compute; gửi ảnh đi xử lý thì response lớn | mặt đất ướt/khô, tương quan với cả mưa và đất |
 
-Config `experiments/configs/smart_irrigation.yaml` chưa có kích thước message, và đang đặt cloud cách controller 1 link. Hai điểm này sẽ sửa ở M1.
+Config `experiments/configs/smart_irrigation.yaml` đã có:
+- kích thước message của từng mode;
+- tỉ lệ mất gói của từng link;
+- đường lên cloud gồm 3 link (edge-0 → gateway → isp → cloud), tổng latency vẫn 80 ms như trước.
+
+Các số đều là bản nháp, sẽ hiệu chỉnh ở M1. Với path ít hop nhất từ controller, chi phí một lần gọi (chưa tính retry) như sau:
+
+| Lần gọi | Số link | `C_net` (byte × link) | Latency (ms) |
+|---|---|---|---|
+| `rain_1.quick` / `rain_1.precise` | 1 | 48 | 20 / 50 |
+| `soil_1..3.read` | 2 | 96 | 65–85 |
+| `camera_1.classify` | 1 | 96 | 70 |
+| `weather_api.forecast` | 3 | 6912 | 360 |
+
+Một lần gọi dự báo trên cloud tốn gấp 70 đến 140 lần một lần đọc sensor. Vì vậy dùng lại dự báo còn mới (AoI nhỏ) giảm `C_net` rõ rệt. Mọi lần gọi đơn lẻ đều nằm trong deadline 500 ms.
 
 **Contingent plan minh hoạ** (đích ở M3 là A3 sinh ra được cây dạng này):
 ```
@@ -291,6 +319,7 @@ Trong mọi thuật toán, chi phí của một lần gọi `(i, c, p)` là `C_n
   - Mỗi cạnh là một lần gọi `(i, c, p)`, thêm `c` vào `S`, với trọng số là `C_net` của lần gọi.
   - Chạy Dijkstra/A* từ `(v0, ∅)` đến một node bất kỳ có `S ⊇ Required`.
 - **Độ phức tạp.** Khoảng `O(|V|·2^|𝒦|)` node. Chỉ khả thi khi `|𝒦|` nhỏ (dự kiến tối đa khoảng 15).
+- **Ghi chú.** Với router tập trung (giả định hiện tại, §9), `v` luôn là controller node, nên thực chất A1 tìm trên `S`. `v` chỉ có ý nghĩa nếu chuyển sang chuỗi agent-tới-agent hoặc controller phân tán.
 - **Vai trò.** Làm nền cho A2. Khi thứ tự bị cố định, A1 tương đương SFC nên là cầu nối với SFC.
 
 ### A2. Budgeted graph search (`algorithms/budgeted_search.py`)
@@ -421,7 +450,7 @@ RQ3 so sánh với ba nhóm chiến lược: **static (B0), reactive (R0) và le
 | Mốc | Nội dung | Tiêu chí "xong" |
 |---|---|---|
 | **M0** | Skeleton và ROADMAP | Cây thư mục đúng, mọi module import được, smoke test pass |
-| **M1** | Chốt scenario chính (§4.1). Sửa model theo §3.7: task `T`, context `x_t`, action `(i, c, p)`, đếm message và hop cho `C_net`. sim, B0, B1, R0 | Chạy end-to-end được 1 episode trên scenario chính với B0/B1/R0. TSR và `C_net` được đo và ghi log. Có unit test cho Bayes update, điều kiện dừng (`ρ`, `ε`) và cách tính `C_net` |
+| **M1** | Chốt scenario chính (§4.1). Cài đặt logic cho model (interface đã đổi theo §3.7), sim (đếm message, hop và retry cho `C_net`), B0, B1, R0 | Chạy end-to-end được 1 episode trên scenario chính với B0/B1/R0. TSR và `C_net` được đo và ghi log. Có unit test cho Bayes update, điều kiện dừng (`ρ`, `ε`) và cách tính `C_net` |
 | **M2** | A1, A2 (chọn path với ràng buộc `D`, `B`), R1. Hiệu chỉnh mô hình LLM từ lời gọi thật | A1 cho kết quả khớp brute-force trên instance nhỏ. A2 không bao giờ trả lời vi phạm `B` hoặc `D`. Có test cho dominance. R1 train được trên dữ liệu simulator. Có bảng độ chính xác, latency và kích thước message của LLM edge/cloud |
 | **M3** | A3 (và B3), tích hợp LLM reasoning (L1), đưa AoI vào belief | `ContingentPlan` có nhánh dừng sớm ở ca dễ (như "mưa lớn → dừng" ở §4.2) và nhánh gọi LLM ở ca mơ hồ. Ở cùng TSR, `E[C_net]` ≤ B0. Khớp exhaustive expectimax trên instance nhỏ |
 | **M4** | A4 và replanning động (theo `R_t` và AoI) | Khi một sensor cạn pin hoặc một link nghẽn giữa episode (như §4.2), policy chuyển sang agent hoặc path khác mà không vi phạm `B`, `D`. Dữ liệu quá cũ thì được hỏi lại |
@@ -472,12 +501,12 @@ RQ3 so sánh với ba nhóm chiến lược: **static (B0), reactive (R0) và le
 **Về mô hình:**
 - [ ] AoI ảnh hưởng tới quan sát theo mô hình nào? Quan sát tiến dần về phân bố đều theo tốc độ đổi trạng thái của môi trường, hay trạng thái môi trường là một chuỗi Markov?
 - [ ] Lấy kích thước message `size(m)` từ đâu: ước lượng theo loại dữ liệu, hay đo từ giao thức thật (MQTT, CoAP)? Có tính header không?
-- [ ] Path `p`: router chọn tường minh (A2), hay mặc định path ít hop nhất và chỉ đổi khi link có sự cố?
+- [ ] Path `p`: router chọn tường minh (A2), hay mặc định path ít hop nhất và chỉ đổi khi link có sự cố? (Code hỗ trợ cả hai: `Action.path = None` là path ít hop nhất.)
 - [ ] Ràng buộc `B` và `D`: cứng trên mọi nhánh (hiện tại), chance constraint, hay Lagrangian?
 - [ ] Mức tự trị của agent: `a_t = (i, c, p)` nghiêng về (M-auto). Có dùng (M-ctrl) ở M1–M3 cho dễ cài đặt không (§3.5)?
 - [ ] Mô hình tài nguyên động: Markov (pin giảm theo tỉ lệ cộng nhiễu) hay trace-driven (dữ liệu thật)?
 - [ ] Mức rời rạc hoá belief và AoI (`Belief.key(precision)`) cân bằng thế nào giữa tính exact và hiệu quả của memoization?
-- [ ] Controller tập trung đặt ở edge (giả định hiện tại) hay phân tán, với các agent tự đàm phán?
+- [ ] Controller tập trung đặt ở edge (giả định hiện tại, code đã bỏ `location` theo giả định này, §3.7) hay phân tán, với các agent tự đàm phán?
 
 **Về baseline và LLM:**
 - [ ] LLM vào mô hình theo cách nào (L1/L2/L3, §5)? Dùng model nào cho edge và cho cloud? Mô phỏng LLM bằng mô hình nhiễu đã hiệu chỉnh hay gọi LLM thật?

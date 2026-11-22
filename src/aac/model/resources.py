@@ -1,22 +1,23 @@
-"""Resource vectors, budgets and dynamic availability (ROADMAP §3.1).
+"""Resource vectors, budget and the dynamic resource state R_t (ROADMAP §3.1).
 
-Budget B bounds the total consumption rho along every branch of a policy.
-Availability r_t(a) (battery, load) changes over time and restricts which
-behaviors an agent can run at time t.
+ResourceUsage (energy, compute) is bounded by the budget B on every branch of
+a policy. Latency is not a resource here: it is checked against the deadline D
+separately. R_t holds per-agent availability (battery, load) and per-link loss;
+it changes over time and decides which agents and links are usable at time t.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Hashable, Mapping
 
 
 @dataclass(frozen=True)
 class ResourceVector:
-    """k-dimensional resource quantity (cost, consumption, budget or availability)."""
+    """Resource quantity: usage, budget or availability."""
 
     energy: float = 0.0
-    latency: float = 0.0
     compute: float = 0.0
 
     def __add__(self, other: ResourceVector) -> ResourceVector:
@@ -26,21 +27,31 @@ class ResourceVector:
         """Component-wise self <= bound."""
         raise NotImplementedError  # TODO(M1)
 
-    def scalarize(self, weights: ResourceVector) -> float:
-        """w . kappa, the scalar cost used by the search algorithms."""
-        raise NotImplementedError  # TODO(M1)
+
+@dataclass(frozen=True)
+class ResourceSnapshot:
+    """R_t: resource state of the network at time t.
+
+    Attributes:
+        agents: agent_id -> current availability (battery, load headroom).
+        link_loss: (u, v) link -> current loss probability. Drives the expected
+            number of retries, which add to C_net.
+    """
+
+    agents: Mapping[str, ResourceVector]
+    link_loss: Mapping[tuple[Hashable, Hashable], float]
 
 
 class ResourceProcess(ABC):
-    """Dynamic availability r_t(a): battery drain, load, agents going offline.
+    """Dynamics of R_t: battery drain, load, agents going offline, link loss.
 
     Open question (ROADMAP §9): Markov process vs trace-driven.
     """
 
     @abstractmethod
-    def availability(self, agent_id: str, t: int) -> ResourceVector:
-        """r_t(a) for agent a at time t."""
+    def snapshot(self, t: float) -> ResourceSnapshot:
+        """R_t at time t (ms since the task started)."""
 
     @abstractmethod
-    def step(self, t: int, consumed: dict[str, ResourceVector]) -> None:
-        """Advance the process one tick given what each agent consumed."""
+    def step(self, t: float, consumed: dict[str, ResourceVector]) -> None:
+        """Advance the process to time t given what each agent consumed."""

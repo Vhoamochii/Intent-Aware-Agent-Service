@@ -1,8 +1,8 @@
-"""B0: Static SFC baseline (ROADMAP §5, Baselines).
+"""B0: Static chaining baseline, SFC-style (ROADMAP §5, Baselines).
 
-Pre-selects a set of (agent, behavior) covering all relevant capabilities at
-minimum cost (set cover + shortest-path routing order), then executes the whole
-chain regardless of observations. Represents classic SFC-style composition.
+Pre-selects a set of calls (agent, capability) covering all relevant
+capabilities at minimum C_net (set cover + routing), then executes the whole
+chain regardless of observations. This is the "static" strategy of RQ3.
 """
 
 from __future__ import annotations
