@@ -1,0 +1,69 @@
+# S1 smart irrigation (ROADMAP §4). Draft values: calibrate in M1.
+
+task:
+  rain_levels: [heavy, light, none]
+  soil_states: [dry, wet]
+  prior: uniform              # or explicit {"heavy,dry": 0.1, ...}
+  decisions: [irrigate, skip]
+  rule: "irrigate iff soil == dry and rain != heavy"
+  delta: 0.05                 # stop when decision confidence >= 1 - delta
+
+budget:                       # B, hard per-branch constraint
+  energy: 10.0
+  latency: 500.0              # ms
+  compute: 5.0
+
+cost_weights:                 # w for scalarizing kappa
+  energy: 1.0
+  latency: 0.01
+  compute: 0.5
+
+network:
+  controller_node: edge-0
+  links:                      # [u, v, latency_ms, bandwidth_mbps]
+    - [edge-0, edge-1, 5, 100]
+    - [edge-0, edge-2, 5, 100]
+    - [edge-1, field-1, 20, 1]
+    - [edge-1, field-2, 25, 1]
+    - [edge-2, field-3, 30, 1]
+    - [edge-0, cloud, 80, 50]
+
+agents:
+  - id: rain_1
+    node: edge-1
+    behaviors:
+      - {name: quick,   capability: sense.rain, cost: {energy: 0.5, latency: 10, compute: 0.1}, accuracy: 0.80}
+      - {name: precise, capability: sense.rain, cost: {energy: 1.5, latency: 40, compute: 0.3}, accuracy: 0.95}
+  - id: soil_1
+    node: field-1
+    battery: 3.0
+    behaviors:
+      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.90}
+  - id: soil_2
+    node: field-2
+    battery: 8.0
+    behaviors:
+      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.85}
+  - id: soil_3
+    node: field-3
+    battery: 8.0
+    behaviors:
+      - {name: read, capability: sense.soil_moisture, cost: {energy: 0.8, latency: 15, compute: 0.1}, accuracy: 0.85}
+  - id: weather_api
+    node: cloud
+    behaviors:
+      - {name: forecast, capability: forecast.weather, cost: {energy: 0.1, latency: 200, compute: 0.0}, accuracy: 0.75}
+  - id: camera_1
+    node: edge-2
+    behaviors:
+      - {name: classify, capability: vision.ground_wetness, cost: {energy: 2.0, latency: 60, compute: 2.0}, accuracy: 0.85}
+
+resources:                    # dynamic availability r_t(a); model choice open (ROADMAP §9)
+  process: markov_battery
+  drain_noise: 0.1
+  offline_prob: 0.0
+
+experiment:
+  episodes: 200
+  seed: 0
+  composers: [B0-static-sfc, B1-greedy-coverage]   # extend as A1-A4 land
