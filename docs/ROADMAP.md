@@ -245,12 +245,12 @@ Scenario chính phải là trường hợp rule-based làm chưa tốt, và nhó
 | C3. Phát hiện bất thường khi người già ở một mình (ngã, bất động lâu) | {bình thường, ngủ, ngã, ...} | motion các phòng, cảm biến giường, cửa, smart plug, mic, camera | Ngưỡng bất động cố định báo sai hoặc báo trễ | K2, K4 (riêng tư), K6 rất rõ | Khó có ground truth, khó thử trên hardware, nhạy cảm |
 | C0. Smart irrigation (hiện tại) | §4.2 | §4.2 | Luật đơn giản đã khá tốt | Đã có config và ví dụ | K1, K2 yếu |
 
-**Đề xuất sơ bộ.** C1 khớp nhất với G2:
+**Đã chốt:** C1 được chọn làm scenario chính cho mô phỏng (khớp nhất với G2):
 - báo động giả là điểm yếu đã biết của rule-based;
-- UnsafeAction (bỏ sót cháy thật) được định nghĩa tự nhiên;
+- `UnsafeAction` (bỏ sót cháy thật) được định nghĩa tự nhiên trên hành động cuối `y`;
 - camera và LLM tốn message, nên lợi ích của việc "chỉ hỏi khi cần" thấy rõ.
 
-C2 là phương án an toàn nếu muốn làm hardware sớm. Trước khi chốt cần đối chiếu với danh sách thiết bị Dat đang giữ.
+Smart irrigation (§4.2) được giữ làm ví dụ minh hoạ và unit test. C2 là phương án dự phòng nếu sau này chuyển sang thử nghiệm hardware (M6).
 
 ### 4.2 Ví dụ minh hoạ: smart irrigation
 
@@ -490,23 +490,25 @@ RQ3 so sánh với ba nhóm chiến lược: **static (B0), reactive (R0) và le
 **Đã chốt:**
 - [x] Có đưa LLM vào không? Có, theo G5: LLM nằm trong hệ thống với vai trò reasoning. LLM-only (B4) chỉ còn là ablation tuỳ chọn.
 - [x] Hai metric chính? **Orchestration Cost (`C_net`) và Task Success Rate.** Tối thiểu `C_net` dưới ràng buộc TSR `≥ ρ` (§3.3).
+- [x] Phạm vi phần cứng hiện tại: tập trung chạy mô phỏng (chưa cần danh sách thiết bị vật lý để chốt scenario mô phỏng).
+- [x] Định nghĩa TaskSuccess: `correct` đúng với `y*(θ*)` **và** không vi phạm `D`, `B`. Task trễ hạn `D` hoặc vượt budget `B` tính là thất bại.
+- [x] Khi không thể đạt `ρ` trong `B` và `D`: dừng với quyết định MAP và tính là thất bại (không dùng chế độ "abstain").
+- [x] Intent `g`: dùng dạng có cấu trúc mặc định (`TaskSpec` với `hypotheses`, `prior`, `decisions`, `correct_decision`).
+- [x] Ngưỡng an toàn `ε = 0.001` (rất chặt).
+- [x] Scenario chính thuần mô phỏng: **C1 (Phát hiện cháy thật vs báo động giả do nấu ăn / hơi nước)** (§4.1). Smart irrigation (§4.2) giữ làm ví dụ minh hoạ và unit test.
 
-**Về scenario và task:**
-- [ ] Scenario chính là gì (ứng viên ở §4.1)? Cần danh sách thiết bị Dat đang giữ trước khi chốt.
-- [ ] Định nghĩa TaskSuccess: task trễ hạn `D` hoặc vượt `B` có tính là thất bại không? (đề xuất: có)
-- [ ] UnsafeAction cụ thể của scenario chính là gì, và chọn `ε` bao nhiêu?
-- [ ] Intent `g` cho ở dạng có cấu trúc (mặc định), hay mở rộng cho LLM dịch từ ngôn ngữ tự nhiên?
-- [ ] Nếu không thể đạt `ρ` trong `B` và `D`: dừng với quyết định MAP và tính là thất bại, hay cho phép "abstain"?
+**Về scenario và task (còn cần làm rõ):**
+- [ ] Làm rõ ánh xạ `UnsafeAction` trong mô hình: với C1, `is_unsafe(θ, y)` tự nhiên là **bỏ sót cháy thật** (chọn không báo động khi `θ = cháy`). Nếu muốn tính thêm hành động trung gian (như chọn agent không đủ điều kiện hoặc xử lý sai output) vào `UnsafeAction` thì cần bổ sung vào `StepCost` / `EpisodeResult` và §3.3.
 
-**Về mô hình:**
-- [ ] AoI ảnh hưởng tới quan sát theo mô hình nào? Quan sát tiến dần về phân bố đều theo tốc độ đổi trạng thái của môi trường, hay trạng thái môi trường là một chuỗi Markov?
-- [ ] Lấy kích thước message `size(m)` từ đâu: ước lượng theo loại dữ liệu, hay đo từ giao thức thật (MQTT, CoAP)? Có tính header không?
-- [ ] Path `p`: router chọn tường minh (A2), hay mặc định path ít hop nhất và chỉ đổi khi link có sự cố? (Code hỗ trợ cả hai: `Action.path = None` là path ít hop nhất.)
-- [ ] Ràng buộc `B` và `D`: cứng trên mọi nhánh (hiện tại), chance constraint, hay Lagrangian?
-- [ ] Mức tự trị của agent: `a_t = (i, c, p)` nghiêng về (M-auto). Có dùng (M-ctrl) ở M1–M3 cho dễ cài đặt không (§3.5)?
-- [ ] Mô hình tài nguyên động: Markov (pin giảm theo tỉ lệ cộng nhiễu) hay trace-driven (dữ liệu thật)?
-- [ ] Mức rời rạc hoá belief và AoI (`Belief.key(precision)`) cân bằng thế nào giữa tính exact và hiệu quả của memoization?
-- [ ] Controller tập trung đặt ở edge (giả định hiện tại, code đã bỏ `location` theo giả định này, §3.7) hay phân tán, với các agent tự đàm phán?
+**Về mô hình (đã chốt mặc định cho simulation):**
+- [x] AoI ảnh hưởng tới quan sát: suy giảm hàm mũ theo thời gian tiến dần về phân bố đều (mất dần thông tin khi `AoI` lớn).
+- [x] Kích thước message `size(m)`: ước lượng theo loại dữ liệu + header cố định (số đo sensor nhỏ, ảnh/prompt LLM lớn) trong simulation.
+- [x] Path `p`: mặc định dùng path ít hop nhất (`Action.path = None`); chỉ chọn path tường minh qua A2 khi link nghẽn hoặc mất gói cao.
+- [x] Ràng buộc `B` và `D`: cứng trên mọi nhánh của policy (khớp với định nghĩa TaskSuccess ở trên).
+- [x] Mức tự trị của agent: dùng `(M-ctrl)` ở M1–M2 cho dễ cài đặt và kiểm thử, chuyển sang `(M-auto)` ở M3–M4.
+- [x] Mô hình tài nguyên động `R_t`: dùng mô hình Markov (`markov_battery`, pin tụt và nhiễu theo bước); có thể bổ sung trace-driven ở M5 nếu cần.
+- [x] Mức rời rạc hoá belief (`Belief.key(precision)`): giữ mặc định `precision = 3` (giảm xuống `2` nếu không gian trạng thái quá lớn ở M3).
+- [x] Vị trí controller: tập trung tại Edge (`controller_node`, giữ thiết kế hiện tại không dùng `ControllerState.location`).
 
 **Về baseline và LLM:**
 - [ ] LLM vào mô hình theo cách nào (L1/L2/L3, §5)? Dùng model nào cho edge và cho cloud? Mô phỏng LLM bằng mô hình nhiễu đã hiệu chỉnh hay gọi LLM thật?
