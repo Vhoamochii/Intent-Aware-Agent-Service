@@ -1,4 +1,4 @@
-"""M0 smoke test: every module of the skeleton imports cleanly."""
+"""Phase 1 smoke test: every module of the new Beyond LLM-First skeleton imports cleanly."""
 
 import importlib
 
@@ -6,23 +6,46 @@ import pytest
 
 MODULES = [
     "aac",
-    "aac.model.capability",
-    "aac.model.agent",
-    "aac.model.network",
-    "aac.model.resources",
-    "aac.model.belief",
-    "aac.algorithms.base",
-    "aac.algorithms.static_sfc",
-    "aac.algorithms.greedy",
-    "aac.algorithms.state_expanded_sp",
-    "aac.algorithms.budgeted_search",
-    "aac.algorithms.adaptive_ao_star",
-    "aac.algorithms.bounded_rollout",
-    "aac.sim.scenario",
-    "aac.sim.environment",
-    "aac.sim.runner",
+    "aac.old",
+    # Shared contracts (TV1, approved with TV2 & TV5)
+    "aac.contracts",
+    "aac.contracts.task",
+    "aac.contracts.engine",
+    "aac.contracts.evaluation",
+    # Environment, Tool API, Validator, MQTT, Runner (TV5)
+    "aac.env",
+    "aac.env.registry",
+    "aac.env.validator",
+    "aac.env.api",
+    "aac.env.simulator",
+    "aac.env.mqtt_adapter",
+    "aac.env.runner",
+    # Execution engines (Rule TV3, ML TV1, LLM TV4)
+    "aac.engines",
+    "aac.engines.base",
+    "aac.engines.rule",
+    "aac.engines.rule.parser",
+    "aac.engines.rule.engine",
+    "aac.engines.ml",
+    "aac.engines.ml.features",
+    "aac.engines.ml.engine",
+    "aac.engines.llm",
+    "aac.engines.llm.config",
+    "aac.engines.llm.model_adapter",
+    "aac.engines.llm.prompts",
+    "aac.engines.llm.json_parser",
+    "aac.engines.llm.agent",
+    "aac.engines.llm.fallback",
+    # Routers (Phase 4: TV1 & TV3)
+    "aac.routers",
+    "aac.routers.base",
+    "aac.routers.static_router",
+    "aac.routers.adaptive_router",
+    # Evaluation & statistical analysis (TV2 & TV1)
+    "aac.eval",
+    "aac.eval.dataset",
+    "aac.eval.evaluator",
     "aac.eval.metrics",
-    "aac.eval.plots",
 ]
 
 

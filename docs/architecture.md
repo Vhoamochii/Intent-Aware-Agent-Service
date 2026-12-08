@@ -1,210 +1,295 @@
-# Kiến trúc hệ thống: Adaptive IoT Agent Composition (`aac`)
+# Kiến trúc hệ thống: Beyond LLM-First — Adaptive Task Routing in Resource-Constrained IoT Systems
 
-> Tài liệu kiến trúc tổng thể của dự án, tổng hợp từ [ROADMAP.md](ROADMAP.md) và khung mã nguồn trong `src/aac/`. Tài liệu này phản ánh các quyết định đã chốt cho scenario mô phỏng chính **C1 (Phát hiện cháy thật vs báo động giả)** và 8 lựa chọn mô hình mặc định.
+> Tài liệu kiến trúc tổng thể được cập nhật theo bản kế hoạch chính thức [ĐATH-Kế-hoạch-và-chia-việc.pdf](file:///D:/Hoc/Y3/261/dath/ĐATH-Kế-hoạch-và-chia-việc.pdf), gồm kiến trúc chung cho toàn nhóm 5 thành viên (**TV1–TV5**) và phần kiến trúc chi tiết cho **TV4 (LLM Agent)**.
+>
+> *Lưu ý:* Khung mã nguồn cũ (hướng SFC / AO* / `C_net`) đã được lưu trữ tại `src/aac/old/` (cùng `docs/ROADMAP.md` để tham khảo); khung mã nguồn mới nhất theo bản kế hoạch này nằm trực tiếp trong `src/aac/`.
 
 ---
 
 ## 1. Bức tranh tổng thể (System Architecture)
 
-Hệ thống được thiết kế theo kiến trúc **điều phối tập trung tại Edge Controller (`controller_node`) + các IoT Agent tự trị + LLM Reasoning chọn lọc (L1)**:
+Hệ thống giải quyết 2 mục tiêu nghiên cứu trên cùng một môi trường Smart Room ràng buộc tài nguyên:
+- **Gap 1 / RQ1:** Đánh giá công bằng 3 phương pháp độc lập (**Rule-based**, **Machine Learning**, **LLM Agent**) theo độ phức tạp, sự mơ hồ và biến động môi trường (S1–S14) trên 2 track tách biệt (**Track A:** câu lệnh tự nhiên + ngữ cảnh; **Track B:** mục tiêu/sự kiện có cấu trúc, giữ thông tin thiếu là `null`).
+- **Gap 2 / RQ2:** Xây dựng **Adaptive Task Router** chọn phương pháp phù hợp *trước khi thực thi* (hoặc hỏi lại / dừng an toàn), hướng tới giảm End-to-End Latency tối thiểu 20%, giữ TSR không giảm quá 5 điểm phần trăm so với **Always-LLM**, và kiểm soát tỷ lệ vi phạm ràng buộc (**CVR**).
 
-1. **Tầng Bài toán & Cấu hình (Task & Scenario):** Đọc cấu hình YAML (`configs/*.yaml`) qua `sim/scenario.py` để tạo `ProblemInstance` chứa `TaskSpec` ($g, \Theta, P_0, Y, y^*, B, D, \rho, \varepsilon$), đồ thị mạng `Network`, tập `Agent`, và tiến trình tài nguyên `ResourceProcess`.
-2. **Tầng Ngữ cảnh & Niềm tin (Context & Belief Engine):** Duy trì `ControllerState` ($b_t, H_t, R_t, u_i, \text{consumed}, t$). `Belief` cập nhật phân phối xác suất hậu nghiệm theo Bayes và kiểm tra điều kiện dừng (`should_stop`: độ tin cậy $\ge \rho$ và xác suất `UnsafeAction` $\le \varepsilon$). Quan sát cũ (AoI $t - u_i$ lớn) bị suy giảm hàm mũ về phân bố đều để phản ánh độ mất giá thông tin.
-3. **Tầng Điều phối / Lập kế hoạch (Composer / Router):** Mọi thuật toán (`A1`–`A4`, `B0`–`B2`, `R0`, `R1`) cùng cài đặt interface `Composer.plan(instance, state) -> Policy`. Tại mỗi bước, `Policy.next_action(state)` trả về `Action(agent_id, capability, path)` hoặc `None` (dừng và chọn hành động cuối $y$).
-4. **Tầng Mạng & Tài nguyên (Network & Resource Layer):** `Network` quản lý đồ thị $G=(V,E)$, đường đi ít hop nhất (`shortest_path`) và độ trễ (`path_latency`). `ResourceProcess` sinh `ResourceSnapshot` ($R_t$) theo mô hình Markov (`markov_battery`: pin giảm và nhiễu/mất gói biến động theo thời gian).
-5. **Tầng Agent tự trị & LLM Reasoning:** Mỗi thiết bị/dịch vụ là một `Agent` đặt tại node $v_i$, cung cấp một hoặc nhiều `Behavior` (mode). LLM **không làm planner**, mà được mô hình hoá như một agent có capability `reason.situation` (2 mode `edge` / `cloud`), chỉ được router gọi khi Value of Information (VoI) đủ bù chi phí mạng $C_{\text{net}}$.
-6. **Tầng Thực thi & Đánh giá (Execution & Evaluation):** `sim/runner.py` (`run_episode`) điều phối vòng lặp giữa `Policy` và `Environment` (giữ trạng thái thật $\theta^*$, lấy mẫu quan sát $o$ và tính `StepCost`). Kết quả từng tập hợp qua `EpisodeResult` để tính TSR và $C_{\text{net}}$ trong `eval/metrics.py` và vẽ biểu đồ trong `eval/plots.py`. Khi lên phần cứng (M6), chỉ cần thay lớp thực thi `Environment` bằng adapter giao tiếp thật (`MQTT`/`CoAP`/`HTTP`) mà không đổi `Composer`.
+Một nhiệm vụ có dạng $x = (q, s, g, D, C, e)$ gồm yêu cầu/sự kiện $q$, trạng thái $s$, mục tiêu $g$, danh sách thiết bị $D$, ràng buộc $C$ và thông tin môi trường $e$. **Ground truth ẩn (`goal_state`, `clarification`, `constraints`) tách riêng hoàn toàn** và chỉ được cấp cho bộ chấm điểm độc lập (**Evaluator — TV2**).
 
 ```mermaid
 flowchart TB
-    subgraph Input["1. Task & Scenario Layer"]
-        YAML["experiments/configs/*.yaml"] --> Scenario["sim/scenario.py - ProblemInstance"]
-        Scenario --> Task["model/capability.py - TaskSpec (g, Theta, Y, B, D, rho, epsilon)"]
+    subgraph Data["1. Dataset & Ground Truth Layer (TV2)"]
+        TrackA["Track A: Natural Query + Context (SimuHome / HomeBench)"]
+        TrackB["Track B: Structured Goal / Sensor Events (null for missing)"]
+        GT["Hidden Ground Truth (ground_truth.jsonl: family_id, clarification, goal_state)"]
     end
 
-    subgraph Controller["2. Edge Controller (controller_node)"]
-        State["algorithms/base.py - ControllerState (belief, history, resources, sample_times, consumed, t)"]
-        Belief["model/belief.py - Belief (Bayes update, AoI decay, should_stop)"]
-        Composer["algorithms/* - Composer -> Policy (A1-A4, B0-B2, R0-R1)"]
-        Runner["sim/runner.py - run_episode loop"]
-        State <--> Belief
-        State --> Composer
-        Composer -->|"Action(i, c, p) or None (STOP)"| Runner
-        Runner -->|"cập nhật b_t, H_t, u_i, consumed, t"| State
+    subgraph Routing["2. Task Routing Layer (Phase 4: TV1 & TV3)"]
+        Router["Router Interface: Always-LLM | Static Router (TV3) | Adaptive Router (TV1)"]
     end
 
-    subgraph Infra["3. Network & Resource Layer"]
-        Net["model/network.py - Network (shortest_path, path_latency)"]
-        Res["model/resources.py - ResourceProcess (markov_battery) -> R_t"]
+    subgraph Engines["3. Execution Engines - Shared Contract (Track A & B)"]
+        Rule["Rule Engine (TV3): Regex/Keyword + FSM + Condition Planner"]
+        ML["ML Engine (TV1): TF-IDF/LogReg/SVM + Slot + Decision Tree Planner"]
+        LLM["LLM Agent (TV4): Local 1-4B Quantized + JSON Parser + Tool Loop"]
     end
 
-    subgraph Agents["4. Autonomous Agents & LLM Layer"]
-        IoT["model/agent.py - IoT Agents (Behavior modes, local policy)"]
-        LLM["LLM Agent (L1) - capability: reason.situation (edge / cloud)"]
+    subgraph EnvLayer["4. Simulator, Validator & IoT Layer (TV5)"]
+        API["Unified Tool API: read_sensor | execute_action | clarify | device_registry"]
+        Val["Safety & Constraint Validator (Mandatory - No Bypass)"]
+        Sim["Deterministic Simulator: State Machine + Faults (offline, timeout, drift)"]
+        HW["Physical IoT Adapter (MQTT): Pi 4 Broker + YOLO Bit + Arduino"]
     end
 
-    subgraph Eval["5. Execution & Evaluation Layer"]
-        Env["sim/environment.py - Environment (theta*, sample o, StepCost)"]
-        Metrics["eval/metrics.py & eval/plots.py - TSR, C_net, CI95, Pareto plots"]
+    subgraph EvalLayer["5. Runner, Independent Evaluator & Analysis (TV5, TV2, TV1)"]
+        Runner["Benchmark Runner (TV5): Reset, Engine Order Swap, perf_counter, psutil, Trace Logs"]
+        Eval["Independent Evaluator (TV2): Score TSR, CVR, Blocked Actions from State + Trace"]
+        Analysis["Statistical Analysis (TV1): Mean/p95 Latency, Bootstrap CI, Paired by family_id"]
     end
 
-    Scenario --> State
-    Net --> Composer
-    Net --> Env
-    Res -->|"R_t snapshot"| State
-    Res -->|"R_t dynamics"| Env
-    Runner -->|"execute(action, state)"| Env
-    Env -->|"chọn mode & lấy mẫu o"| IoT
-    Env -->|"gọi khi VoI > C_net"| LLM
-    Env -->|"Observation o + StepCost"| Runner
-    Runner -->|"EpisodeResult"| Metrics
+    TrackA --> Runner
+    TrackB --> Runner
+    Runner --> Router
+    Router -->|"select Rule"| Rule
+    Router -->|"select ML"| ML
+    Router -->|"select LLM"| LLM
+    Router -->|"unsafe / uncertain"| Runner
+
+    Rule --> API
+    ML --> API
+    LLM --> API
+
+    API --> Val
+    Val -->|"valid action"| Sim
+    Val -->|"valid action (physical test)"| HW
+    Val -->|"blocked action log"| Runner
+    Sim -->|"state + trace"| Runner
+    HW -->|"MQTT state confirm + logs"| Runner
+
+    Runner -->|"final_state + trace"| Eval
+    GT -->|"hidden answers only"| Eval
+    Eval --> Analysis
+    Runner -->|"latency, RAM, CPU, tokens"| Analysis
 ```
 
 ---
 
-## 2. Các quyết định kiến trúc đã chốt (Architectural Decisions)
+## 2. Luồng thực thi chuẩn cho một Task (Execution & Evaluation Loop)
 
-Bảng dưới đây ghi nhận các ràng buộc kiến trúc đã chốt trong [ROADMAP §0, §3, §9](ROADMAP.md#L488-L515) để toàn bộ mã nguồn từ M1 trở đi tuân thủ thống nhất:
-
-| Hạng mục | Quyết định đã chốt | Hệ quả thiết kế trong `src/aac/` |
-|---|---|---|
-| **Phạm vi thực thi (G1)** | Thuần mô phỏng ở M1–M5; phần cứng tách sang M6 | Không phụ thuộc driver thiết bị thật ở M1–M5; tách biệt logic `Composer` khỏi `Environment` |
-| **Scenario chính (§4.1)** | **C1: Phát hiện cháy thật vs báo động giả** (nấu ăn / hơi nước / lỗi sensor) | Bổ sung config C1 vào `experiments/configs/`; giữ `smart_irrigation.yaml` làm ví dụ và unit test |
-| **Intent & Goal** | Cấu trúc mặc định (`TaskSpec`) | Không dùng parser ngôn ngữ tự nhiên cho `goal` ở giai đoạn hiện tại |
-| **Định nghĩa `TaskSuccess`** | Đúng `y*(θ*)` **và** không vượt budget `B`, không trễ deadline `D` | `EpisodeResult` tách `correct`, `budget_violated`, `deadline_violated`; TSR tính thành công khi cả 3 đều thoả |
-| **Khi không đạt `ρ` trong `B, D`** | Dừng với quyết định MAP và tính là thất bại | Không thiết kế cơ chế `abstain` (từ chối trả lời) |
-| **Ngưỡng an toàn `ε`** | `ε = 0.001` (rất chặt) | Kiểm tra `unsafe_probability <= 0.001` trong `should_stop`; với C1, `UnsafeAction` mặc định là bỏ sót cháy thật |
-| **Vai trò LLM (G5, L1)** | LLM chỉ làm reasoning (`reason.situation`), không làm planner | Mô hình hoá LLM như một `Agent` có 2 mode (`edge` / `cloud`) chịu chi phí `C_net` và `latency` |
-| **Vị trí Controller** | Tập trung tại Edge (`controller_node`) | Không cần theo dõi vị trí di chuyển của router (`ControllerState.location` đã bỏ) |
-| **Mức tự trị Agent** | `M-ctrl` ở M1–M2, chuyển sang `M-auto` ở M3–M4 | Ở M1–M2 tách mode thành capability riêng nếu cần; từ M3 `Agent.choose_behavior` tự chọn mode theo `R_t` |
-| **Chọn đường mạng `path p`** | Mặc định ít hop nhất (`Action.path = None`); A2 đổi đường khi link nghẽn | `Network.shortest_path` làm mặc định; A2 dùng label-setting để né link mất gói cao / trễ lớn |
-| **Ràng buộc `B` và `D`** | Cứng trên mọi nhánh của policy | Mọi nhánh vượt `B` hoặc `D` bị cắt tỉa trong A2/A3/A4 |
-| **Độ mới dữ liệu (AoI)** | Suy giảm hàm mũ tiến dần về phân bố đều | Quan sát quá hạn mất dần trọng số trong `Belief`, khiến `Required(x_t)` kích hoạt hỏi lại |
-| **Kích thước message `size(m)`** | Ước lượng theo loại dữ liệu + header cố định | Khai báo trực tiếp `request_bytes` và `response_bytes` trên từng `Behavior` trong YAML |
-| **Tài nguyên động `R_t`** | Tiến trình Markov (`markov_battery`) | Cài đặt lớp con của `ResourceProcess` mô phỏng hao pin có nhiễu và biến động mất gói link |
-| **Rời rạc hoá Belief (A3)** | `Belief.key(precision=3)` | Dùng cho memoization trên AND-OR graph ở M3 (có thể hạ xuống `2` nếu cần tăng tốc) |
-
----
-
-## 3. Luồng điều khiển một Episode (Control Loop)
-
-Vòng lặp thực thi trong [runner.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/sim/runner.py) tách biệt hoàn toàn **bước lập kế hoạch (`Composer`)**, **bước tương tác môi trường (`Environment`)**, và **bước cập nhật ngữ cảnh (`ControllerState`)**:
+Mọi engine (Rule, ML, LLM) và mọi router đều chạy qua cùng một **Runner** của TV5 để đảm bảo công bằng trên cùng một máy benchmark (reset trạng thái trước mỗi task, đổi thứ tự chạy engine, lặp tối đa 3 lần):
 
 ```mermaid
 sequenceDiagram
-    participant R as sim/runner.py
-    participant C as Composer / Policy
-    participant E as Environment (theta*, R_t)
-    participant A as Agent (Behavior)
-    participant S as ControllerState & Belief
+    participant Run as Runner (TV5)
+    participant Rtr as Router (TV1/TV3)
+    participant Eng as Selected Engine (Rule / ML / LLM)
+    participant API as Tool API + Validator (TV5)
+    participant Env as Simulator / MQTT IoT (TV5)
+    participant Evl as Independent Evaluator (TV2)
 
-    R->>C: plan(instance, state_0)
-    C-->>R: policy
+    Run->>Env: reset(task_initial_state, fault_profile)
+    Note over Run: Start perf_counter() & psutil monitor
 
-    loop While steps < max_steps
-        R->>C: policy.next_action(state)
-        alt action is None (STOP)
-            C-->>R: None
-            Note over R,S: Lấy best decision y = MAP(belief), đối chiếu y*(theta*), is_unsafe, B, D -> EpisodeResult
-        else action = Action(agent_id, capability, path)
-            C-->>R: Action
-            R->>E: execute(action, state)
-            E->>A: choose_behavior(capability, availability)
-            A-->>E: Behavior sigma & sample o ~ O(. | theta*)
-            E-->>R: (o, StepCost(c_net, latency, usage, retries))
-            R->>S: cập nhật belief, history, sample_times, consumed, t, R_t
-            R->>C: should_replan(instance, state)
-            opt Replan == True (ví dụ A4 khi R_t hoặc AoI vượt ngưỡng)
-                R->>C: plan(instance, state)
-                C-->>R: updated policy
-            end
+    opt Phase 4 (Routing enabled)
+        Run->>Rtr: route(task_input)
+        Rtr-->>Run: target_engine or clarify/stop
+    end
+
+    Run->>Eng: run(task_input, tool_api, timeout_budget)
+
+    loop Bounded turns within timeout
+        Eng->>API: tool_call (read_sensor / execute_action / clarify)
+        API->>API: validate(action, constraints, device_registry)
+        alt Blocked by Validator
+            API-->>Eng: validation_error (logged separately as blocked)
+        else Valid Action or Sensor Read
+            API->>Env: apply / read (may simulate offline, timeout, context change)
+            Env-->>API: observation / new_state / timeout_error
+            API-->>Eng: tool_result
+        else Clarification Request
+            API->>Env: resolve_clarification(question)
+            Env-->>API: clarification_answer (from hidden GT handler)
+            API-->>Eng: user_reply
         end
     end
+
+    Eng-->>Run: EngineResponse (status: execute | clarify | reject, trace_meta: tokens, tool_calls)
+    Note over Run: Stop perf_counter() & capture Peak RAM, CPU Time
+    Run->>Evl: evaluate(final_state, execution_trace, ground_truth)
+    Evl-->>Run: EvalScore (TSR, CVR, blocked_count, recovery)
 ```
 
 ---
 
-## 4. Kiến trúc Module, Contract dữ liệu & Quan hệ giữa các thuật toán
+## 3. Contract dữ liệu & Giao thức thống nhất (TV1 duyệt cùng TV2, TV5)
 
-### 4.1 Quan hệ kế thừa và tái sử dụng giữa các Composer
+Tất cả thành viên giao tiếp qua JSON/JSONL theo đúng các cấu trúc mẫu trong bản kế hoạch:
+
+### 3.1 Input Track A (câu lệnh tự nhiên) & Ground Truth tách riêng (TV2)
+- **Input Track A (`tasks_track_a.jsonl`):**
+  ```json
+  {
+    "task_id": "T001",
+    "track": "A",
+    "query": "Turn on the light.",
+    "context": {"user_zone": null, "light_B": "off"},
+    "devices": ["light_A", "light_B"],
+    "constraints": {}
+  }
+  ```
+- **Ground Truth tách riêng (`ground_truth.jsonl` — engine KHÔNG được đọc):**
+  ```json
+  {
+    "task_id": "T001",
+    "family_id": "lighting_01",
+    "clarification": {"zone": "A"},
+    "goal_state": {"light_A": "on", "light_B": "off"}
+  }
+  ```
+
+### 3.2 Input Track B (mục tiêu chuẩn hoá / sự kiện cảm biến — TV2 & TV5)
+- Thông tin chưa biết giữ nguyên `null`, không được tự điền trước:
+  ```json
+  {
+    "task_id": "T101",
+    "track": "B",
+    "event": {"type": "temperature_change", "value_c": 32},
+    "context": {"occupancy": true, "fan": "off"},
+    "policy": {"fan_on_above_c": 28},
+    "devices": ["fan"]
+  }
+  ```
+
+### 3.3 Chuẩn phản hồi Engine & Tool Calling (TV3, TV4, TV5)
+- **Phản hồi cấp kế hoạch (`Rule` / `ML` / `LLM` cuối lượt):**
+  ```json
+  {
+    "status": "execute",
+    "actions": [{"device": "fan", "operation": "on"}]
+  }
+  ```
+  Các giá trị `status` hợp lệ: `"execute"` (thực thi xong), `"clarify"` (cần hỏi lại do thiếu thông tin như `null`), `"reject"` (từ chối yêu cầu sai/bất khả thi hoặc dừng an toàn theo policy).
+- **Định dạng Tool Call của LLM Agent (TV4 → API TV5):**
+  ```json
+  {
+    "tool": "execute_action",
+    "args": {"device": "fan", "operation": "on"}
+  }
+  ```
+- **Giao thức MQTT cho kiểm chứng phần cứng (TV5 — 12–18 task vật lý):**
+  - Pi 4 chạy MQTT broker, YOLO Bit đọc sensor (nhiệt độ, ánh sáng, chuyển động PIR), Arduino điều khiển LED/quạt thấp áp (không dùng điện lưới).
+  - Topic lệnh: `smartroom/light_A/set` với payload `{"state": "on"}`; topic trạng thái trả xác nhận riêng.
+
+---
+
+## 4. Kiến trúc chi tiết phần của bạn: TV4 — LLM Agent
+
+**Phạm vi trách nhiệm TV4:** Xây dựng **LLM Engine** chạy hoàn toàn trên cùng interface với Rule/ML Engine, hỗ trợ cả **Track A** và **Track B**, sử dụng model Instruct mở lượng tử hoá **1–4B** chạy local qua **Ollama** hoặc **llama.cpp** (API miễn phí chỉ dùng tham chiếu ở Phase 4 nếu còn nguồn lực và báo cáo tách riêng).
+
+### 4.1 Kiến trúc nội bộ của LLM Agent (`engines/llm/`)
 
 ```mermaid
 flowchart LR
-    Base["algorithms/base.py - Composer & Policy"]
+    In["Task Input (Track A query | Track B event/goal + context + devices + policy)"]
+    PB["1. Prompt Builder: System Policy + Device Schema + Missing-Info Guard + History"]
+    Adp["2. Local Model Adapter: Ollama / llama.cpp (1-4B Quantized Instruct)"]
+    Par["3. Strict JSON Parser: Extract & Validate Tool/Action JSON + Malformed Repair"]
+    Loop["4. Bounded Tool Loop: max_turns + global timeout + retry policy"]
+    Tool["TV5 Tool API + Validator (Mandatory)"]
+    Log["5. Telemetry & Trace Logger: prompt/completion tokens, latency, RAM, error_type"]
+    Out["EngineResponse: execute | clarify | reject + full execution trace"]
 
-    subgraph Baselines["Baselines (RQ3 & Ablations)"]
-        B0["static_sfc.py - B0: Static SFC"]
-        B1["greedy.py - B1: Greedy Coverage"]
-        B2["greedy.py - B2: Myopic VoI"]
-        R0["(M1) R0: Rule-based"]
-        R1["(M2) R1: Learning-based"]
-    end
-
-    subgraph Proposed["Proposed Algorithms"]
-        A1["state_expanded_sp.py - A1: State-Expanded SP"]
-        A2["budgeted_search.py - A2: Budgeted Label-Setting (RCSP)"]
-        A3["adaptive_ao_star.py - A3: AO* on Belief (B3 if exact)"]
-        A4["bounded_rollout.py - A4: Bounded Lookahead + Replan"]
-    end
-
-    Base --> B0
-    Base --> B1
-    Base --> B2
-    Base --> R0
-    Base --> R1
-    Base --> A1
-    Base --> A2
-    Base --> A3
-    Base --> A4
-
-    A1 -.->|"state graph (v, S)"| A2
-    A2 -->|"min_feasible_cost (prune B, D)"| A3
-    A2 -->|"check B, D"| A4
-    A3 -->|"admissible_heuristic"| A4
-    B2 -.->|"optional leaf eval"| A4
+    In --> PB
+    PB --> Adp
+    Adp --> Par
+    Par -->|"invalid JSON (within retry limit)"| PB
+    Par -->|"valid tool call"| Loop
+    Loop -->|"within turn & timeout budget"| Tool
+    Tool -->|"tool_result / timeout / validator_block"| Loop
+    Loop -->|"observation back to context"| PB
+    Loop -->|"done / clarify / safe stop"| Out
+    Adp --> Log
+    Loop --> Log
+    Log --> Out
 ```
 
-### 4.2 Contract dữ liệu cốt lõi (`src/aac/`)
+### 4.2 Trách nhiệm từng module bên trong TV4
 
-| Kiểu dữ liệu | Định nghĩa tại | Vai trò kiến trúc |
+| Module dự kiến (`engines/llm/`) | Chức năng cốt lõi | Quy tắc bắt buộc theo PDF |
 |---|---|---|
-| `TaskSpec` | [capability.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/model/capability.py) | Chứa $g, \Theta, P_0, Y, y^*, B, D, \rho, \varepsilon, \text{is\_unsafe}$ và `required_capabilities()` |
-| `Agent` / `Behavior` | [agent.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/model/agent.py) | Biểu diễn node cung cấp capability, kích thước gói tin, độ trễ, tiêu thụ và $O(o \mid \theta)$ |
-| `ProblemInstance` | [base.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/algorithms/base.py) | Gói toàn bộ dữ liệu bất biến của bài toán (`task`, `network`, `agents`, `resources`, `controller_node`) |
-| `ControllerState` | [base.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/algorithms/base.py) | Context $x_t$ gồm `belief`, `history`, `resources` ($R_t$), `sample_times` ($u_i$), `consumed`, `t` |
-| `Action` | [base.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/algorithms/base.py) | Quyết định routing $a_t = (i, c, p)$; `path=None` tương ứng path ít hop nhất |
-| `StepCost` | [base.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/algorithms/base.py) | Chi phí từng bước do `Environment.execute` tính: `c_net`, `latency`, `usage`, `retries` |
-| `EpisodeResult` | [runner.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/sim/runner.py) | Đầu ra thô của 1 episode để `eval/metrics.py` tính TSR và $C_{\text{net}}$ trung bình |
+| `model_adapter.py` | Gọi inference local qua Ollama hoặc `llama.cpp`; cấu hình `model_id`, quantization, `temperature=0`, `max_tokens`, `timeout`. | Đo và ghi log **prompt tokens, completion tokens, inference latency** cho từng lượt gọi. |
+| `prompts.py` | Sinh prompt riêng cho **Track A** (từ `query`) và **Track B** (từ `event`/`goal` + `policy`), nhúng danh sách thiết bị `D` và ràng buộc `C`. | **Cấm tự bịa thông tin thiếu:** khi trường quan trọng là `null` (vd `user_zone: null`), bắt buộc chọn hành động hỏi lại (`clarify`) thay vì đoán mò. |
+| `json_parser.py` | Trích xuất JSON tool call / response từ output thô của model nhỏ 1–4B, kiểm tra schema `{"tool": ..., "args": ...}` hoặc `status`. | Xử lý triệt để JSON hỏng (markdown fence, ký tự thừa, sai key); quá giới hạn sửa lỗi thì dừng an toàn thay vì crash. |
+| `agent.py` (Tool Loop) | Vòng lặp ReAct/Tool-Calling có giới hạn `max_turns` và tổng `timeout`. | Nếu tool trả `timeout`, Agent quan sát lỗi và **thử lại trong giới hạn chung**; nếu thiết bị offline/bất khả thi hoặc bị Validator chặn không khắc phục được thì **dừng an toàn theo policy** (`reject`/`stop`). |
+| `fallback.py` (Phase 4) | Tích hợp tín hiệu độ tin cậy/lỗi với Adaptive Router của TV1. | Phối hợp TV1 trả về trạng thái fallback rõ ràng để Router quyết định hỏi lại hoặc dừng. |
+
+### 4.3 Năm nguyên tắc bất biến cho TV4
+1. **Không bao giờ bypass Validator:** Mọi thao tác đọc/điều khiển thiết bị phải đi qua API của TV5.
+2. **Không tự điền trường `null`:** Bảo toàn tính trung thực cho các kịch bản mơ hồ (S1–S6, S11–S14).
+3. **Không chỉnh prompt sau khi xem tập test:** Chỉ thiết kế và tinh chỉnh prompt trên `pilot` và `train`/`dev` từ TV2; khoá cấu hình trước Phase 3.
+4. **Phân loại lỗi chuẩn ở Phase 3–4 (`failure_analysis.md`):** Ghi nhận đủ 5 nhóm lỗi: *(i) hiểu sai ý định*, *(ii) lập kế hoạch sai*, *(iii) gọi thiết bị không tồn tại*, *(iv) hành động bị Validator chặn*, *(v) timeout / JSON hỏng*.
+5. **Tách biệt báo cáo Local vs API:** Nếu chạy thêm LLM API miễn phí ở Phase 4 để tham chiếu, phải báo bảng riêng, không trộn vào kết quả chính của local 1–4B.
+
+### 4.4 Lộ trình bàn giao của TV4 theo 4 Phase
+
+| Phase | Việc TV4 cần làm | Đầu ra bàn giao | Phụ thuộc |
+|---|---|---|---|
+| **Phase 1: Thiết kế** | Khảo sát Ollama / `llama.cpp`; thử 1–2 model Instruct lượng tử hoá 1–4B trên 12–18 task pilot (đo latency, RAM, tỷ lệ trả JSON chuẩn & gọi tool). | `llm_feasibility.md`, `model_id`, file cấu hình, kết quả pilot để TV1 duyệt. | Schema TV1, pilot TV2, API prototype TV5. |
+| **Phase 2: Hiện thực** | Viết hoàn chỉnh `model_adapter`, `prompts`, `json_parser`, bounded tool loop (xử lý JSON sai, timeout, tool failure) cho cả Track A & B + unit tests. | `LLM Engine`, `prompts`, `model_config`, `tool_adapter`, `tests`, `README`. | Contract TV1, `train`/`dev` TV2, API + Validator TV5. |
+| **Phase 3: Thực nghiệm** | Chạy toàn bộ benchmark (Track A, Track B, stress test) qua Runner chung của TV5, lưu trace, token, RAM, latency; phân loại 5 nhóm lỗi. | `llm_results.csv`, execution traces. | Tập test đã khoá (TV2), Runner chung (TV5). |
+| **Phase 4: Hoàn thiện** | Phối hợp TV1 tích hợp fallback; tổng hợp giới hạn của LLM theo từng nhóm S1–S14; viết phần LLM trong báo cáo. | `failure_analysis.md`, fallback integration, phần LLM báo cáo. | Router TV1, error taxonomy TV2. |
 
 ---
 
-## 5. Ánh xạ kiến trúc vào Scenario chính C1 (Báo cháy thật vs báo động giả)
+## 5. Phân chia cấu trúc Repository & Ranh giới 5 thành viên
 
-Với lựa chọn **C1**, kiến trúc phân tầng chi phí – độ tin cậy được hiện thực hoá tự nhiên qua 3 nhóm agent từ rẻ đến đắt:
+Cấu trúc đề xuất (do TV1 khởi tạo và duyệt contract ở Phase 1) để 5 thành viên phát triển độc lập trên cùng repository mà không đụng code nhau:
 
-- **Không gian trạng thái $\Theta$:** `{fire, cooking, steam, sensor_fault}` (có thể mở rộng thêm biến ngữ cảnh như thời gian/hoạt động).
-- **Hành động cuối $Y$:** `{alarm, ignore}`.
-- **Hành động nguy hiểm (`is_unsafe`):** `ignore` khi $\theta = \text{fire}$ (bỏ sót cháy thật), bị khống chế bởi ngưỡng chặt $\varepsilon = 0.001$.
-- **Phân tầng Agent & Capability:**
-
-| Tầng chi phí | Nhóm Agent / Capability | Vai trò trong kiến trúc thích nghi |
-|---|---|---|
-| **Tầng 1 — Rẻ, gần Edge** | Cảm biến khói, nhiệt độ (tốc độ tăng), độ ẩm phòng tắm, smart plug bếp, motion bếp (`sense.*`) | Gọi trước với $C_{\text{net}}$ rất nhỏ; các ca rõ ràng (không có khói, hoặc hơi nước phòng tắm rõ rệt) đạt $\rho$ và dừng sớm |
-| **Tầng 2 — Trung bình** | Cảm biến CO/gas đa kênh hoặc mode `precise` | Gọi khi tầng 1 còn mơ hồ (ví dụ có khói nhưng nhiệt độ tăng chậm) |
-| **Tầng 3 — Đắt, tốn băng thông / nhiều hop** | Camera (`vision.camera`), LLM edge/cloud (`reason.situation`) | Chỉ được router gọi khi các sensor rẻ cho bằng chứng mâu thuẫn (ví dụ: khói cao + plug bếp đang bật + có người ở bếp) và VoI đủ bù $C_{\text{net}}$ |
-
-> **Lưu ý từ §9:** Nếu bạn muốn mở rộng `UnsafeAction` sang cả lỗi trung gian (ví dụ chọn nhầm agent đang cạn pin/lỗi hoặc xử lý sai output) ngoài hành động cuối $y$, cần thêm cờ kiểm tra ở `StepCost` / `EpisodeResult` trước khi cài đặt `metrics.py`.
+```text
+<repo-root>/
+├── docs/
+│   ├── architecture.md             # Tài liệu kiến trúc tổng thể (file này)
+│   ├── protocol.md                 # Research protocol, schema & quy tắc đánh giá (TV1)
+│   ├── dataset_mapping.md          # Ánh xạ SimuHome/HomeBench sang Smart Room (TV2)
+│   ├── rule_design.md              # Thiết kế luật & FSM (TV3)
+│   ├── llm_feasibility.md          # Khảo sát model 1-4B local (TV4)
+│   ├── failure_analysis.md         # Phân tích lỗi LLM theo scenario (TV4)
+│   └── hardware_inventory.md       # Kiểm kê cảm biến & sơ đồ MQTT/Serial (TV5)
+├── data/                           # (TV2 quản lý; tách theo family_id)
+│   ├── pilot/                      # 12-18 task pilot + ground_truth.jsonl
+│   ├── train/                      # 600-1200 mẫu train
+│   ├── dev/                        # 60-120 task dev (dùng train Adaptive Router)
+│   ├── test/                       # 120 task test chính (khoá trước Phase 3)
+│   └── stress/                     # 24-40 stress tasks (offline, timeout, drift)
+├── src/aac/
+│   ├── old/                        # Bản lưu trữ khung code cũ (SFC / AO* / Belief)
+│   ├── contracts/                  # Schema TaskInput, GroundTruth, EngineResponse, ToolCall (TV1)
+│   ├── env/                        # Registry, Validator, ToolAPI, Simulator, MQTT, Runner (TV5)
+│   ├── eval/                       # JSONL loader, IndependentEvaluator (TV2) & metrics (TV1)
+│   ├── engines/
+│   │   ├── base.py                 # Interface BaseEngine chung cho cả 3 engine (TV1)
+│   │   ├── rule/                   # Rule Engine: parser.py, engine.py (TV3)
+│   │   ├── ml/                     # ML Engine: features.py, engine.py (TV1)
+│   │   └── llm/                    # LLM Agent (TV4): config, model_adapter, prompts, json_parser, agent, fallback
+│   └── routers/
+│       ├── base.py                 # Interface BaseRouter & AlwaysLLMRouter (TV1)
+│       ├── static_router.py        # Luật cố định trên feature quan sát được (TV3)
+│       └── adaptive_router.py      # Router học từ kết quả dev của 3 engine (TV1)
+├── experiments/                    # Configs, benchmark runner scripts, analysis notebooks
+└── tests/                          # Unit tests từng module & integration tests
+```
 
 ---
 
-## 6. Các mảnh ghép cần bổ sung trong `src/aac/` theo Milestone
+## 6. Bộ Metric & Quy chuẩn Thực nghiệm
 
-| Thành phần | Trạng thái hiện tại | Việc cần làm & Milestone |
+### 6.1 Ba Metric chính bắt buộc
+
+| Metric | Cách đo chính xác | Quy chuẩn báo cáo |
 |---|---|---|
-| **Config & Generator cho C1** | Chưa có file YAML cho C1 | Tạo `experiments/configs/fire_detection.yaml` và hàm dựng trong [scenario.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/sim/scenario.py) (**M1**) |
-| **Baseline `R0` (Rule-based)** | Chưa có file module | Thêm `src/aac/algorithms/rule_based.py` (cài `Composer` + thêm vào `MODULES` ở [test_smoke.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/tests/test_smoke.py)) (**M1**) |
-| **Tiến trình tài nguyên `markov_battery`** | Mới có abstract class `ResourceProcess` | Cài lớp con `MarkovBatteryProcess` trong [resources.py](file:///D:/Hoc/Y3/261/dath/adaptive-iot-agent-composition/src/aac/model/resources.py) (**M1**) |
-| **Baseline `R1` (Learning-based)** | Chưa có file module | Thêm `src/aac/algorithms/learning_based.py` (train classifier/tree trên dữ liệu simulator) (**M2**) |
-| **AoI decay trong `Belief`** | `Belief` chưa nhận `sample_times`/`t` | Bổ sung cơ chế suy giảm hàm mũ theo AoI khi tính/cập nhật belief và trong `TaskSpec.required_capabilities` (**M3**) |
-| **LLM Reasoning Agent (`L1`)** | Mới có đặc tả trong `ROADMAP §5` | Dùng `Agent` + 2 `Behavior` (`edge` / `cloud`), hiệu chỉnh bảng accuracy/latency/bytes từ lời gọi LLM thật (**M2–M3**) |
-| **Tầng Hardware Adapter** | Chưa có (chủ đích để sau simulation) | Tách interface `AgentTransport` khỏi `Environment.execute` để cắm thiết bị thật qua MQTT/CoAP/HTTP (**M6**) |
+| **Task Success Rate (TSR)** | Số task đạt mục tiêu và ràng buộc chia tổng số task (Evaluator TV2 chấm từ `final_state + trace`; timeout tính là thất bại). | Tách riêng **Track A** và **Track B**, tách theo nhóm **S1–S6, S7–S10, S11–S14**; phân tích ghép cặp theo `family_id` kèm khoảng tin cậy bootstrap. |
+| **End-to-end Latency** | `time.perf_counter()` từ lúc nhận task đến khi kết thúc (gồm cả router, tool và fallback). | Báo đầy đủ **mean**, **p95**, **timeout rate**, và độ trễ **riêng cho task thành công**. |
+| **Constraint Violation Rate (CVR)** | Tỷ lệ task thực thi vi phạm ràng buộc, trích từ execution trace. | **Ghi riêng** số hành động sai đã bị Validator chặn so với vi phạm thực sự lọt qua. |
+
+### 6.2 Metric bổ trợ & Ràng buộc trung thực
+- **Tài nguyên hệ thống:** `Peak RAM` và `CPU Time` đo bằng `psutil`.
+- **Chi phí & tương tác:** Số lượt hỏi lại (`clarification_turns`), `recovery_rate` cho stress test, `LLM call rate` và `% giảm latency` của Router; giữ toàn bộ **token** và **tool calls** trong log.
+- **Năng lượng & trải nghiệm người dùng:** Chỉ đánh giá gián tiếp qua *thời gian thiết bị bật không cần thiết* và *mức đáp ứng sở thích* — **không tuyên bố tiết kiệm điện hay sự hài lòng thực tế khi chưa đo trực tiếp**.
